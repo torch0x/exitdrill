@@ -764,6 +764,7 @@ dependencies = [
 
 [package.dev-dependencies]
 dev = [
+    { name = "eth-utils" },
     { name = "pytest" },
     { name = "pytest-asyncio" },
     { name = "ruff" },
@@ -774,6 +775,7 @@ requires-dist = [{ name = "web3", specifier = ">=8.0.0" }]
 
 [package.metadata.requires-dev]
 dev = [
+    { name = "eth-utils", specifier = ">=6.0.0" },
     { name = "pytest", specifier = ">=9.2.0" },
     { name = "pytest-asyncio", specifier = ">=1.5.0" },
     { name = "ruff", specifier = ">=0.17.6" },
