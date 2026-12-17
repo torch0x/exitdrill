@@ -2,8 +2,10 @@ import asyncio
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from hexbytes import HexBytes
 
-from exitdrill.rpc import create_rpc_client
+from exitdrill.models import BlockContext
+from exitdrill.rpc import create_rpc_client, get_block_context
 
 
 @pytest.fixture
@@ -105,3 +107,82 @@ async def test_create_rpc_client_handles_cancellation(mocked_rpc):
 
     mock_w3.provider.disconnect.assert_awaited_once()
     mock_w3.is_connected.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_get_block_context_success():
+    mock_w3 = MagicMock()
+    expected_hash = "0x" + "ab" * 32
+    mock_w3.eth.get_block = AsyncMock(
+        return_value={
+            "number": 26_177_300,
+            "hash": HexBytes(expected_hash),
+            "timestamp": 1_700_000_000,
+        }
+    )
+
+    result = await get_block_context(mock_w3, 26_177_300)
+
+    assert result == BlockContext(
+        number=26_177_300,
+        hash=expected_hash,
+        timestamp=1_700_000_000,
+    )
+    mock_w3.eth.get_block.assert_awaited_once_with(
+        block_identifier=26_177_300,
+        full_transactions=False,
+    )
+
+
+@pytest.mark.parametrize(
+    "invalid_block_number",
+    [-1, True, False, 1.5, "100"],
+)
+@pytest.mark.asyncio
+async def test_get_block_context_rejects_invalid_block_number(invalid_block_number):
+    mock_w3 = MagicMock()
+    with pytest.raises(ValueError, match="block_number must be a non-negative integer"):
+        await get_block_context(mock_w3, invalid_block_number)
+
+    mock_w3.eth.get_block.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "block_data",
+    [
+        {"number": 26_177_300, "hash": HexBytes("0x" + "ab" * 32), "timestamp": None},
+        {"number": 26_177_300, "hash": None, "timestamp": 1_700_000_000},
+        {
+            "number": None,
+            "hash": HexBytes("0x" + "ab" * 32),
+            "timestamp": 1_700_000_000,
+        },
+    ],
+    ids=["missing_timestamp", "missing_hash", "missing_number"],
+)
+@pytest.mark.asyncio
+async def test_get_block_context_raises_on_incomplete_block(block_data):
+    mock_w3 = MagicMock()
+    mock_w3.eth.get_block = AsyncMock(return_value=block_data)
+
+    with pytest.raises(
+        ValueError, match="Incomplete block data returned for block 26177300"
+    ):
+        await get_block_context(mock_w3, 26_177_300)
+
+
+@pytest.mark.asyncio
+async def test_get_block_context_raises_on_block_number_mismatch():
+    mock_w3 = MagicMock()
+    mock_w3.eth.get_block = AsyncMock(
+        return_value={
+            "number": 26_177_301,
+            "hash": "0x" + "ab" * 32,
+            "timestamp": 1_700_000_000,
+        }
+    )
+
+    with pytest.raises(
+        ValueError, match="Expected block number 26177300, got 26177301."
+    ):
+        await get_block_context(mock_w3, 26_177_300)

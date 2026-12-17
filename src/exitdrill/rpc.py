@@ -1,5 +1,7 @@
 from web3 import AsyncHTTPProvider, AsyncWeb3
 
+from exitdrill.models import BlockContext
+
 
 async def create_rpc_client(rpc_url: str) -> AsyncWeb3:
     """Create and validate an asynchronous Ethereum mainnet RPC client. The caller is responsible for disconnecting the provider."""
@@ -20,3 +22,40 @@ async def create_rpc_client(rpc_url: str) -> AsyncWeb3:
         raise
 
     return w3
+
+
+async def get_block_context(w3: AsyncWeb3, block_number: int) -> BlockContext:
+    """Fetch and validate historical block metadata for the given block number."""
+    if (
+        isinstance(block_number, bool)
+        or not isinstance(block_number, int)
+        or block_number < 0
+    ):
+        raise ValueError(
+            f"block_number must be a non-negative integer, got {block_number!r}."
+        )
+
+    block_data = await w3.eth.get_block(
+        block_identifier=block_number, full_transactions=False
+    )
+    returned_number = block_data.get("number")
+    raw_hash = block_data.get("hash")
+    block_timestamp = block_data.get("timestamp")
+
+    if returned_number is None or raw_hash is None or block_timestamp is None:
+        raise ValueError(f"Incomplete block data returned for block {block_number}.")
+
+    if returned_number != block_number:
+        raise ValueError(
+            f"Expected block number {block_number}, got {returned_number}."
+        )
+
+    block_hash = (
+        raw_hash.to_0x_hex()
+        if hasattr(raw_hash, "to_0x_hex")
+        else f"0x{raw_hash.hex()}"
+    )
+
+    return BlockContext(
+        number=returned_number, hash=block_hash, timestamp=block_timestamp
+    )
