@@ -1,0 +1,44 @@
+import pytest
+
+from exitdrill.inspector import inspect_erc4626_vault, inspect_token
+from exitdrill.models import TokenMetadata
+
+BLOCK_NUMBER = 26_177_300
+VAULT_ADDRESS = "0x696d02Db93291651ED510704c9b286841d506987"
+USDC_ADDRESS = "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48"
+
+
+@pytest.mark.asyncio
+async def test_inspect_token_usdc_historical(rpc_client):
+    token = await inspect_token(rpc_client, USDC_ADDRESS, BLOCK_NUMBER)
+
+    assert token == TokenMetadata(
+        address=USDC_ADDRESS,
+        name="USD Coin",
+        symbol="USDC",
+        decimals=6,
+    )
+
+
+@pytest.mark.asyncio
+async def test_inspect_erc4626_vault_yearn_usdc_historical(rpc_client):
+    snapshot = await inspect_erc4626_vault(rpc_client, VAULT_ADDRESS, BLOCK_NUMBER)
+
+    assert snapshot.address == VAULT_ADDRESS
+    assert snapshot.name == "USD yVault"
+    assert isinstance(snapshot.symbol, str) and len(snapshot.symbol) > 0
+    assert snapshot.decimals == 6
+    assert snapshot.asset == TokenMetadata(
+        address=USDC_ADDRESS,
+        name="USD Coin",
+        symbol="USDC",
+        decimals=6,
+    )
+    assert snapshot.block.number == BLOCK_NUMBER
+    assert snapshot.block.hash.startswith("0x")
+    assert len(snapshot.block.hash) == 66
+    assert snapshot.block.timestamp > 0
+    assert snapshot.total_assets == 11_601_729_696_164
+    assert snapshot.total_supply > 0
+    assert type(snapshot.total_assets) is int
+    assert type(snapshot.total_supply) is int

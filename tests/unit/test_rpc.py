@@ -5,7 +5,11 @@ import pytest
 from hexbytes import HexBytes
 
 from exitdrill.models import BlockContext
-from exitdrill.rpc import create_rpc_client, get_block_context
+from exitdrill.rpc import (
+    create_rpc_client,
+    get_block_context,
+    validate_block_number,
+)
 
 
 @pytest.fixture
@@ -186,3 +190,17 @@ async def test_get_block_context_raises_on_block_number_mismatch():
         ValueError, match="Expected block number 26177300, got 26177301."
     ):
         await get_block_context(mock_w3, 26_177_300)
+
+
+@pytest.mark.parametrize("valid_block_number", [0, 1, 26_177_300])
+def test_validate_block_number_accepts_non_negative_int(valid_block_number):
+    validate_block_number(valid_block_number)
+
+
+@pytest.mark.parametrize(
+    "invalid_block_number",
+    [-1, True, False, 1.5, "100"],
+)
+def test_validate_block_number_rejects_invalid_values(invalid_block_number):
+    with pytest.raises(ValueError, match="block_number must be a non-negative integer"):
+        validate_block_number(invalid_block_number)

@@ -24,8 +24,8 @@ async def create_rpc_client(rpc_url: str) -> AsyncWeb3:
     return w3
 
 
-async def get_block_context(w3: AsyncWeb3, block_number: int) -> BlockContext:
-    """Fetch and validate historical block metadata for the given block number."""
+def validate_block_number(block_number: int) -> None:
+    """Validate that block_number is a non-negative integer (excluding bool)."""
     if (
         isinstance(block_number, bool)
         or not isinstance(block_number, int)
@@ -34,6 +34,11 @@ async def get_block_context(w3: AsyncWeb3, block_number: int) -> BlockContext:
         raise ValueError(
             f"block_number must be a non-negative integer, got {block_number!r}."
         )
+
+
+async def get_block_context(w3: AsyncWeb3, block_number: int) -> BlockContext:
+    """Fetch and validate historical block metadata for the given block number."""
+    validate_block_number(block_number)
 
     block_data = await w3.eth.get_block(
         block_identifier=block_number, full_transactions=False
