@@ -14,8 +14,17 @@ from exitdrill.exceptions import (
     ContractNotFoundError,
     ValidationError,
 )
-from exitdrill.inspector import inspect_erc4626_vault, inspect_token
-from exitdrill.models import BlockContext, TokenMetadata, VaultSnapshot
+from exitdrill.inspector import (
+    inspect_erc4626_position,
+    inspect_erc4626_vault,
+    inspect_token,
+)
+from exitdrill.models import (
+    BlockContext,
+    ERC4626PositionSnapshot,
+    TokenMetadata,
+    VaultSnapshot,
+)
 from exitdrill.validation import ZERO_ADDRESS
 
 BLOCK_NUMBER = 26_177_300
@@ -778,3 +787,258 @@ async def test_inspect_erc4626_vault_propagates_block_not_found_without_get_code
         address=VAULT_ADDRESS,
         abi=ERC4626_ABI,
     )
+
+
+@pytest.mark.asyncio
+async def test_inspect_erc4626_position_success():
+    owner_address = "0xdA2f1B3CBa732d779cfF56f0cF9d3Bc8AEA6Cd8D"
+    position_calls = {
+        "balanceOf": AsyncMock(return_value=700_000_000_000),
+        "maxWithdraw": AsyncMock(return_value=731_048_220_403),
+        "maxRedeem": AsyncMock(return_value=700_000_000_000),
+        "convertToAssets": AsyncMock(return_value=731_048_220_403),
+    }
+    vault_contract = _make_contract_mock(position_calls)
+    mock_w3 = MagicMock()
+    mock_w3.eth.contract.return_value = vault_contract
+
+    result = await inspect_erc4626_position(
+        mock_w3,
+        VAULT_ADDRESS.lower(),
+        owner_address.lower(),
+        BLOCK_NUMBER,
+    )
+
+    assert result == ERC4626PositionSnapshot(
+        vault_address=VAULT_ADDRESS,
+        owner=owner_address,
+        block_number=BLOCK_NUMBER,
+        shares=700_000_000_000,
+        assets_value=731_048_220_403,
+        max_withdraw=731_048_220_403,
+        max_redeem=700_000_000_000,
+    )
+    mock_w3.eth.contract.assert_called_once_with(
+        address=VAULT_ADDRESS,
+        abi=ERC4626_ABI,
+    )
+    vault_contract.functions.balanceOf.assert_called_once_with(owner_address)
+    vault_contract.functions.maxWithdraw.assert_called_once_with(owner_address)
+    vault_contract.functions.maxRedeem.assert_called_once_with(owner_address)
+    vault_contract.functions.convertToAssets.assert_called_once_with(700_000_000_000)
+    for call_mock in position_calls.values():
+        call_mock.assert_awaited_once_with(block_identifier=BLOCK_NUMBER)
+
+
+@pytest.mark.asyncio
+async def test_inspect_erc4626_position_skips_wave2_when_shares_zero():
+    owner_address = "0xdA2f1B3CBa732d779cfF56f0cF9d3Bc8AEA6Cd8D"
+    position_calls = {
+        "balanceOf": AsyncMock(return_value=0),
+        "maxWithdraw": AsyncMock(return_value=0),
+        "maxRedeem": AsyncMock(return_value=0),
+        "convertToAssets": AsyncMock(return_value=999),
+    }
+    vault_contract = _make_contract_mock(position_calls)
+    mock_w3 = MagicMock()
+    mock_w3.eth.contract.return_value = vault_contract
+
+    result = await inspect_erc4626_position(
+        mock_w3,
+        VAULT_ADDRESS,
+        owner_address,
+        BLOCK_NUMBER,
+    )
+
+    assert result == ERC4626PositionSnapshot(
+        vault_address=VAULT_ADDRESS,
+        owner=owner_address,
+        block_number=BLOCK_NUMBER,
+        shares=0,
+        assets_value=0,
+        max_withdraw=0,
+        max_redeem=0,
+    )
+    vault_contract.functions.convertToAssets.assert_not_called()
+    position_calls["convertToAssets"].assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_inspect_erc4626_position_executes_wave1_concurrently_before_wave2():
+    owner_address = "0xdA2f1B3CBa732d779cfF56f0cF9d3Bc8AEA6Cd8D"
+    wave1_started: list[str] = []
+    wave1_completed: list[str] = []
+    wave1_all_started = asyncio.Event()
+    wave2_started: list[str] = []
+
+    async def _convert_to_assets(*, block_identifier: int) -> int:
+        assert block_identifier == BLOCK_NUMBER
+        assert len(wave1_completed) == 3
+        wave2_started.append("convertToAssets")
+        return 731_048_220_403
+
+    position_calls = {
+        "balanceOf": _make_barrier_call(
+            expected_concurrent=3,
+            started=wave1_started,
+            completed=wave1_completed,
+            all_started=wave1_all_started,
+            label="balanceOf",
+            result=700_000_000_000,
+        ),
+        "maxWithdraw": _make_barrier_call(
+            expected_concurrent=3,
+            started=wave1_started,
+            completed=wave1_completed,
+            all_started=wave1_all_started,
+            label="maxWithdraw",
+            result=731_048_220_403,
+        ),
+        "maxRedeem": _make_barrier_call(
+            expected_concurrent=3,
+            started=wave1_started,
+            completed=wave1_completed,
+            all_started=wave1_all_started,
+            label="maxRedeem",
+            result=700_000_000_000,
+        ),
+        "convertToAssets": AsyncMock(side_effect=_convert_to_assets),
+    }
+
+    mock_w3 = MagicMock()
+    mock_w3.eth.contract.return_value = _make_contract_mock(position_calls)
+
+    result = await inspect_erc4626_position(
+        mock_w3,
+        VAULT_ADDRESS,
+        owner_address,
+        BLOCK_NUMBER,
+    )
+
+    assert result.assets_value == 731_048_220_403
+    assert set(wave1_started) == {"balanceOf", "maxWithdraw", "maxRedeem"}
+    assert len(wave1_completed) == 3
+    assert wave2_started == ["convertToAssets"]
+
+
+@pytest.mark.parametrize(
+    "vault_addr, owner_addr, block_num",
+    [
+        (VAULT_ADDRESS, USDC_ADDRESS, -1),
+        (VAULT_ADDRESS, USDC_ADDRESS, True),
+        ("bad-vault", USDC_ADDRESS, BLOCK_NUMBER),
+        (ZERO_ADDRESS, USDC_ADDRESS, BLOCK_NUMBER),
+        (VAULT_ADDRESS, "bad-owner", BLOCK_NUMBER),
+        (VAULT_ADDRESS, ZERO_ADDRESS, BLOCK_NUMBER),
+    ],
+    ids=[
+        "negative_block",
+        "bool_block",
+        "invalid_vault",
+        "zero_vault",
+        "invalid_owner",
+        "zero_owner",
+    ],
+)
+@pytest.mark.asyncio
+async def test_inspect_erc4626_position_rejects_invalid_inputs(
+    vault_addr, owner_addr, block_num
+):
+    mock_w3 = MagicMock()
+
+    with pytest.raises(ValidationError):
+        await inspect_erc4626_position(mock_w3, vault_addr, owner_addr, block_num)
+
+    mock_w3.eth.contract.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_inspect_erc4626_position_raises_contract_not_found_on_eoa():
+    position_calls = {
+        method: AsyncMock(side_effect=BadFunctionCallOutput("empty output"))
+        for method in ("balanceOf", "maxWithdraw", "maxRedeem")
+    }
+    mock_w3 = MagicMock()
+    mock_w3.eth.contract.return_value = _make_contract_mock(position_calls)
+    mock_w3.eth.get_code = AsyncMock(return_value=HexBytes("0x"))
+
+    with pytest.raises(ContractNotFoundError, match=VAULT_ADDRESS):
+        await inspect_erc4626_position(
+            mock_w3, VAULT_ADDRESS, USDC_ADDRESS, BLOCK_NUMBER
+        )
+
+    mock_w3.eth.get_code.assert_awaited_once_with(
+        VAULT_ADDRESS,
+        block_identifier=BLOCK_NUMBER,
+    )
+
+
+@pytest.mark.asyncio
+async def test_inspect_erc4626_position_raises_contract_call_error_on_wave1_and_wave2_revert():
+    wave1_calls = {
+        "balanceOf": AsyncMock(return_value=100),
+        "maxWithdraw": AsyncMock(side_effect=ContractLogicError("execution reverted")),
+        "maxRedeem": AsyncMock(return_value=100),
+        "convertToAssets": AsyncMock(return_value=100),
+    }
+    wave1_contract = _make_contract_mock(wave1_calls)
+    mock_w3 = MagicMock()
+    mock_w3.eth.contract.return_value = wave1_contract
+    mock_w3.eth.get_code = AsyncMock()
+
+    with pytest.raises(ContractCallError) as exc_info:
+        await inspect_erc4626_position(
+            mock_w3, VAULT_ADDRESS, USDC_ADDRESS, BLOCK_NUMBER
+        )
+
+    assert exc_info.value.function_name == "maxWithdraw"
+    mock_w3.eth.get_code.assert_not_called()
+    wave1_contract.functions.convertToAssets.assert_not_called()
+
+    wave2_calls = {
+        "balanceOf": AsyncMock(return_value=100),
+        "maxWithdraw": AsyncMock(return_value=100),
+        "maxRedeem": AsyncMock(return_value=100),
+        "convertToAssets": AsyncMock(
+            side_effect=ContractLogicError("execution reverted")
+        ),
+    }
+    mock_w3.eth.contract.return_value = _make_contract_mock(wave2_calls)
+
+    with pytest.raises(ContractCallError) as exc_info_w2:
+        await inspect_erc4626_position(
+            mock_w3, VAULT_ADDRESS, USDC_ADDRESS, BLOCK_NUMBER
+        )
+
+    assert exc_info_w2.value.function_name == "convertToAssets"
+    mock_w3.eth.get_code.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "bad_field, bad_value, match",
+    [
+        ("balanceOf", -1, "shares must be a non-negative integer"),
+        ("maxWithdraw", True, "max_withdraw must be a non-negative integer"),
+        ("maxRedeem", -5, "max_redeem must be a non-negative integer"),
+        ("convertToAssets", False, "assets_value must be a non-negative integer"),
+    ],
+    ids=["negative_shares", "bool_max_withdraw", "negative_max_redeem", "bool_assets"],
+)
+@pytest.mark.asyncio
+async def test_inspect_erc4626_position_rejects_invalid_decoded_fields(
+    bad_field, bad_value, match
+):
+    position_calls = {
+        "balanceOf": AsyncMock(return_value=100),
+        "maxWithdraw": AsyncMock(return_value=100),
+        "maxRedeem": AsyncMock(return_value=100),
+        "convertToAssets": AsyncMock(return_value=100),
+    }
+    position_calls[bad_field] = AsyncMock(return_value=bad_value)
+    mock_w3 = MagicMock()
+    mock_w3.eth.contract.return_value = _make_contract_mock(position_calls)
+
+    with pytest.raises(ValidationError, match=match):
+        await inspect_erc4626_position(
+            mock_w3, VAULT_ADDRESS, USDC_ADDRESS, BLOCK_NUMBER
+        )

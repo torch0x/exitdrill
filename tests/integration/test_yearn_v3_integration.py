@@ -2,7 +2,11 @@ import pytest
 
 from exitdrill.exceptions import ProtocolMismatchError
 from exitdrill.models import TokenMetadata
-from exitdrill.protocols.yearn_v3 import inspect_yearn_v3_vault
+from exitdrill.protocols.yearn_v3 import (
+    inspect_yearn_v3_strategies,
+    inspect_yearn_v3_strategy,
+    inspect_yearn_v3_vault,
+)
 
 BLOCK_NUMBER = 26_177_300
 VAULT_ADDRESS = "0x696d02Db93291651ED510704c9b286841d506987"
@@ -57,3 +61,70 @@ async def test_inspect_yearn_v3_vault_is_reproducible_across_calls(rpc_client):
 
     assert first == second
     assert hash(first) == hash(second)
+
+
+@pytest.mark.asyncio
+async def test_inspect_yearn_v3_strategy_historical_mainnet(rpc_client):
+    strategy = await inspect_yearn_v3_strategy(
+        rpc_client,
+        VAULT_ADDRESS,
+        FIRST_STRATEGY_ADDRESS,
+        BLOCK_NUMBER,
+    )
+
+    assert strategy.address == FIRST_STRATEGY_ADDRESS
+    assert strategy.vault_address == VAULT_ADDRESS
+    assert strategy.block_number == BLOCK_NUMBER
+    assert isinstance(strategy.name, str) and len(strategy.name) > 0
+    assert strategy.asset_address == USDC_ADDRESS
+    assert strategy.params.is_active is True
+    assert strategy.params.activation > 0
+    assert strategy.params.last_report >= strategy.params.activation
+    assert strategy.params.current_debt == 731_048_220_403
+    assert strategy.params.max_debt == 2**256 - 1
+    assert strategy.position.vault_address == FIRST_STRATEGY_ADDRESS
+    assert strategy.position.owner == VAULT_ADDRESS
+    assert strategy.position.shares > 0
+    assert strategy.position.assets_value > 0
+    assert strategy.position.max_withdraw >= 0
+    assert strategy.position.max_redeem >= 0
+
+
+@pytest.mark.asyncio
+async def test_inspect_yearn_v3_strategies_default_queue_historical_mainnet(rpc_client):
+    vault_snapshot = await inspect_yearn_v3_vault(
+        rpc_client, VAULT_ADDRESS, BLOCK_NUMBER
+    )
+    strategies = await inspect_yearn_v3_strategies(
+        rpc_client,
+        VAULT_ADDRESS,
+        vault_snapshot.default_queue,
+        BLOCK_NUMBER,
+        max_concurrency=3,
+    )
+
+    assert len(strategies) == len(vault_snapshot.default_queue) == 6
+    assert tuple(s.address for s in strategies) == vault_snapshot.default_queue
+
+    for strategy in strategies:
+        assert strategy.vault_address == VAULT_ADDRESS
+        assert strategy.block_number == BLOCK_NUMBER
+        assert strategy.asset_address == USDC_ADDRESS
+        assert strategy.params.is_active is True
+        if strategy.position.shares > 0:
+            assert strategy.position.assets_value > 0
+        else:
+            assert strategy.position.assets_value == 0
+
+    queue_debt = sum(s.params.current_debt for s in strategies)
+    assert 0 < queue_debt < vault_snapshot.total_debt
+
+
+@pytest.mark.asyncio
+async def test_inspect_yearn_v3_strategy_on_non_yearn_vault_raises_protocol_mismatch(
+    rpc_client,
+):
+    with pytest.raises(ProtocolMismatchError, match="Yearn V3"):
+        await inspect_yearn_v3_strategy(
+            rpc_client, SDAI_ADDRESS, FIRST_STRATEGY_ADDRESS, BLOCK_NUMBER
+        )

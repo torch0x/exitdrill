@@ -14,7 +14,7 @@ from exitdrill.exceptions import (
     ProtocolMismatchError,
     ValidationError,
 )
-from exitdrill.models import TokenMetadata, VaultSnapshot
+from exitdrill.models import ERC4626PositionSnapshot, TokenMetadata, VaultSnapshot
 from exitdrill.rpc import get_block_context
 from exitdrill.validation import (
     validate_address,
@@ -171,4 +171,70 @@ async def inspect_erc4626_vault(
         block=block,
         total_assets=validated_total_assets,
         total_supply=validated_total_supply,
+    )
+
+
+async def inspect_erc4626_position(
+    w3: AsyncWeb3,
+    vault_address: str,
+    owner_address: str,
+    block_number: int,
+) -> ERC4626PositionSnapshot:
+    """Inspect an owner's ERC-4626 share position and withdrawal limits at a pinned block."""
+    validate_block_number(block_number)
+    checksum_vault = validate_address(vault_address)
+    checksum_owner = validate_address(owner_address)
+
+    vault = w3.eth.contract(address=checksum_vault, abi=ERC4626_ABI)
+
+    # Wave 1: fetch share balance and ERC-4626 withdrawal/redemption limits concurrently.
+    try:
+        shares, max_withdraw, max_redeem = await asyncio.gather(
+            call_contract_view(
+                vault, checksum_vault, "balanceOf", block_number, checksum_owner
+            ),
+            call_contract_view(
+                vault, checksum_vault, "maxWithdraw", block_number, checksum_owner
+            ),
+            call_contract_view(
+                vault, checksum_vault, "maxRedeem", block_number, checksum_owner
+            ),
+        )
+    except ContractCallError as exc:
+        await diagnose_contract_call_error(w3, exc)
+
+    validated_shares = validate_non_negative_int(shares, field_name="shares")
+    validated_max_withdraw = validate_non_negative_int(
+        max_withdraw, field_name="max_withdraw"
+    )
+    validated_max_redeem = validate_non_negative_int(
+        max_redeem, field_name="max_redeem"
+    )
+
+    # Wave 2: convert held shares to underlying assets (skip RPC when shares == 0).
+    if validated_shares == 0:
+        validated_assets_value = 0
+    else:
+        try:
+            assets_value = await call_contract_view(
+                vault,
+                checksum_vault,
+                "convertToAssets",
+                block_number,
+                validated_shares,
+            )
+        except ContractCallError as exc:
+            await diagnose_contract_call_error(w3, exc)
+        validated_assets_value = validate_non_negative_int(
+            assets_value, field_name="assets_value"
+        )
+
+    return ERC4626PositionSnapshot(
+        vault_address=checksum_vault,
+        owner=checksum_owner,
+        block_number=block_number,
+        shares=validated_shares,
+        assets_value=validated_assets_value,
+        max_withdraw=validated_max_withdraw,
+        max_redeem=validated_max_redeem,
     )
