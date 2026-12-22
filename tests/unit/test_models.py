@@ -2,7 +2,12 @@ from dataclasses import FrozenInstanceError
 
 import pytest
 
-from exitdrill.models import BlockContext, TokenMetadata, VaultSnapshot
+from exitdrill.models import (
+    BlockContext,
+    ERC4626PositionSnapshot,
+    TokenMetadata,
+    VaultSnapshot,
+)
 
 
 @pytest.fixture
@@ -78,3 +83,32 @@ def test_vault_snapshot_composition_and_equality(sample_vault: VaultSnapshot):
     assert sample_vault is not duplicate
     assert sample_vault.asset.symbol == "tkn"
     assert sample_vault.block.number == 123456
+
+
+def test_erc4626_position_snapshot_immutability_slots_and_hashability():
+    position = ERC4626PositionSnapshot(
+        vault_address="0xVaultAddress",
+        owner="0xOwnerAddress",
+        block_number=26_177_300,
+        shares=500_000,
+        assets_value=510_000,
+        max_withdraw=400_000,
+        max_redeem=392_156,
+    )
+    duplicate = ERC4626PositionSnapshot(
+        vault_address="0xVaultAddress",
+        owner="0xOwnerAddress",
+        block_number=26_177_300,
+        shares=500_000,
+        assets_value=510_000,
+        max_withdraw=400_000,
+        max_redeem=392_156,
+    )
+
+    with pytest.raises(FrozenInstanceError):
+        position.shares = 0
+
+    assert not hasattr(position, "__dict__")
+    assert position == duplicate
+    assert position is not duplicate
+    assert hash(position) == hash(duplicate)

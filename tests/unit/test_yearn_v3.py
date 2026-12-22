@@ -15,9 +15,16 @@ from exitdrill.exceptions import (
     ProtocolMismatchError,
     ValidationError,
 )
-from exitdrill.models import BlockContext, TokenMetadata, VaultSnapshot
+from exitdrill.models import (
+    BlockContext,
+    ERC4626PositionSnapshot,
+    TokenMetadata,
+    VaultSnapshot,
+)
 from exitdrill.protocols.yearn_v3 import (
     YEARN_V3_VAULT_ABI,
+    YearnV3StrategyParams,
+    YearnV3StrategySnapshot,
     YearnV3VaultSnapshot,
     inspect_yearn_v3_vault,
 )
@@ -675,3 +682,80 @@ async def test_inspect_yearn_v3_vault_rejects_invalid_decoded_yearn_fields(
 
     with pytest.raises(ValidationError, match=match):
         await inspect_yearn_v3_vault(mock_w3, VAULT_ADDRESS, BLOCK_NUMBER)
+
+
+def test_yearn_v3_strategy_params_immutability_slots_and_is_active():
+    active = YearnV3StrategyParams(
+        activation=1_700_000_000,
+        last_report=1_700_010_000,
+        current_debt=731_048_220_403,
+        max_debt=2**256 - 1,
+    )
+    inactive = YearnV3StrategyParams(
+        activation=0,
+        last_report=0,
+        current_debt=0,
+        max_debt=0,
+    )
+
+    assert active.is_active is True
+    assert inactive.is_active is False
+    assert not hasattr(active, "__dict__")
+    assert hash(active) != hash(inactive)
+
+    with pytest.raises(FrozenInstanceError):
+        active.current_debt = 0
+
+
+def test_yearn_v3_strategy_snapshot_immutability_slots_and_hashability():
+    params = YearnV3StrategyParams(
+        activation=1_700_000_000,
+        last_report=1_700_010_000,
+        current_debt=731_048_220_403,
+        max_debt=2**256 - 1,
+    )
+    position = ERC4626PositionSnapshot(
+        vault_address=STRATEGY_1,
+        owner=VAULT_ADDRESS,
+        block_number=BLOCK_NUMBER,
+        shares=700_000_000_000,
+        assets_value=731_500_000_000,
+        max_withdraw=731_500_000_000,
+        max_redeem=700_000_000_000,
+    )
+    snapshot = YearnV3StrategySnapshot(
+        address=STRATEGY_1,
+        vault_address=VAULT_ADDRESS,
+        block_number=BLOCK_NUMBER,
+        name="Strategy USDC",
+        symbol="stratUSDC",
+        decimals=6,
+        asset_address=USDC_ADDRESS,
+        total_assets=1_000_000_000_000,
+        total_supply=950_000_000_000,
+        params=params,
+        position=position,
+    )
+    duplicate = YearnV3StrategySnapshot(
+        address=STRATEGY_1,
+        vault_address=VAULT_ADDRESS,
+        block_number=BLOCK_NUMBER,
+        name="Strategy USDC",
+        symbol="stratUSDC",
+        decimals=6,
+        asset_address=USDC_ADDRESS,
+        total_assets=1_000_000_000_000,
+        total_supply=950_000_000_000,
+        params=params,
+        position=position,
+    )
+
+    with pytest.raises(FrozenInstanceError):
+        snapshot.total_assets = 0
+
+    assert not hasattr(snapshot, "__dict__")
+    assert snapshot == duplicate
+    assert snapshot is not duplicate
+    assert hash(snapshot) == hash(duplicate)
+    assert snapshot.params.is_active is True
+    assert snapshot.position.owner == VAULT_ADDRESS
