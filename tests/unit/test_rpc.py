@@ -3,7 +3,9 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from hexbytes import HexBytes
+from web3.exceptions import BlockNotFound
 
+from exitdrill.exceptions import BlockNotFoundError, ValidationError
 from exitdrill.models import BlockContext
 from exitdrill.rpc import (
     create_rpc_client,
@@ -202,5 +204,28 @@ def test_validate_block_number_accepts_non_negative_int(valid_block_number):
     [-1, True, False, 1.5, "100"],
 )
 def test_validate_block_number_rejects_invalid_values(invalid_block_number):
-    with pytest.raises(ValueError, match="block_number must be a non-negative integer"):
+    with pytest.raises(
+        ValidationError, match="block_number must be a non-negative integer"
+    ):
         validate_block_number(invalid_block_number)
+
+
+@pytest.mark.asyncio
+async def test_get_block_context_raises_block_not_found_on_web3_error():
+    cause = BlockNotFound("Block with id: 999999999 not found.")
+    mock_w3 = MagicMock()
+    mock_w3.eth.get_block = AsyncMock(side_effect=cause)
+
+    with pytest.raises(BlockNotFoundError, match="Block 999999999 not found.") as exc:
+        await get_block_context(mock_w3, 999_999_999)
+
+    assert exc.value.__cause__ is cause
+
+
+@pytest.mark.asyncio
+async def test_get_block_context_raises_block_not_found_on_none():
+    mock_w3 = MagicMock()
+    mock_w3.eth.get_block = AsyncMock(return_value=None)
+
+    with pytest.raises(BlockNotFoundError, match="Block 999999999 not found."):
+        await get_block_context(mock_w3, 999_999_999)

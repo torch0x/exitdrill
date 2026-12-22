@@ -5,15 +5,23 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from hexbytes import HexBytes
+from web3.exceptions import BadFunctionCallOutput, ContractLogicError
 
 from exitdrill.abi.erc20 import ERC20_ABI
 from exitdrill.abi.erc4626 import ERC4626_ABI
+from exitdrill.exceptions import (
+    ContractCallError,
+    ContractNotFoundError,
+    ProtocolMismatchError,
+    ValidationError,
+)
 from exitdrill.models import BlockContext, TokenMetadata, VaultSnapshot
 from exitdrill.protocols.yearn_v3 import (
     YEARN_V3_VAULT_ABI,
     YearnV3VaultSnapshot,
     inspect_yearn_v3_vault,
 )
+from exitdrill.validation import ZERO_ADDRESS
 
 BLOCK_NUMBER = 26_177_300
 BLOCK_HASH = "0x" + "ab" * 32
@@ -468,3 +476,149 @@ async def test_inspect_yearn_v3_vault_propagates_yearn_call_error():
         await inspect_yearn_v3_vault(mock_w3, VAULT_ADDRESS, BLOCK_NUMBER)
 
     assert exc_info.value is error
+
+
+def _make_standard_yearn_mock_w3(
+    *,
+    erc4626_overrides: dict[str, AsyncMock] | None = None,
+    yearn_overrides: dict[str, AsyncMock] | None = None,
+    token_overrides: dict[str, AsyncMock] | None = None,
+    code: HexBytes | None = None,
+) -> MagicMock:
+    if code is None:
+        code = HexBytes("0x60806040")
+    erc4626_calls = {
+        "name": AsyncMock(return_value="USD yVault"),
+        "symbol": AsyncMock(return_value="yvUSDC"),
+        "decimals": AsyncMock(return_value=6),
+        "asset": AsyncMock(return_value=USDC_ADDRESS),
+        "totalAssets": AsyncMock(return_value=11_601_729_696_164),
+        "totalSupply": AsyncMock(return_value=10_500_000_000_000),
+        **(erc4626_overrides or {}),
+    }
+    yearn_calls = {
+        "apiVersion": AsyncMock(return_value="3.0.4"),
+        "totalIdle": AsyncMock(return_value=0),
+        "totalDebt": AsyncMock(return_value=11_601_729_696_164),
+        "get_default_queue": AsyncMock(return_value=[STRATEGY_1]),
+        "use_default_queue": AsyncMock(return_value=True),
+        **(yearn_overrides or {}),
+    }
+    token_calls = {
+        "name": AsyncMock(return_value="USD Coin"),
+        "symbol": AsyncMock(return_value="USDC"),
+        "decimals": AsyncMock(return_value=6),
+        **(token_overrides or {}),
+    }
+
+    erc4626_contract = _make_contract_mock(erc4626_calls)
+    yearn_contract = _make_contract_mock(yearn_calls)
+    token_contract = _make_contract_mock(token_calls)
+
+    def _contract_dispatch(*, address: str, abi: list[dict]):
+        if abi == YEARN_V3_VAULT_ABI:
+            return yearn_contract
+        if abi == ERC4626_ABI:
+            return erc4626_contract
+        return token_contract
+
+    mock_w3 = MagicMock()
+    mock_w3.eth.get_block = AsyncMock(
+        return_value={
+            "number": BLOCK_NUMBER,
+            "hash": HexBytes(BLOCK_HASH),
+            "timestamp": BLOCK_TIMESTAMP,
+        }
+    )
+    mock_w3.eth.get_code = AsyncMock(return_value=code)
+    mock_w3.eth.contract.side_effect = _contract_dispatch
+    return mock_w3
+
+
+@pytest.mark.asyncio
+async def test_inspect_yearn_v3_vault_raises_protocol_mismatch_on_yearn_revert():
+    mock_w3 = _make_standard_yearn_mock_w3(
+        yearn_overrides={
+            "apiVersion": AsyncMock(
+                side_effect=ContractLogicError("execution reverted")
+            )
+        }
+    )
+
+    with pytest.raises(ProtocolMismatchError, match="Yearn V3"):
+        await inspect_yearn_v3_vault(mock_w3, VAULT_ADDRESS, BLOCK_NUMBER)
+
+    mock_w3.eth.get_code.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_inspect_yearn_v3_vault_raises_protocol_mismatch_on_bad_output_with_code():
+    mock_w3 = _make_standard_yearn_mock_w3(
+        yearn_overrides={
+            "totalIdle": AsyncMock(side_effect=BadFunctionCallOutput("empty output"))
+        },
+        code=HexBytes("0x60806040"),
+    )
+
+    with pytest.raises(ProtocolMismatchError, match="Yearn V3"):
+        await inspect_yearn_v3_vault(mock_w3, VAULT_ADDRESS, BLOCK_NUMBER)
+
+    mock_w3.eth.get_code.assert_awaited_once_with(
+        VAULT_ADDRESS,
+        block_identifier=BLOCK_NUMBER,
+    )
+
+
+@pytest.mark.asyncio
+async def test_inspect_yearn_v3_vault_raises_contract_not_found_on_eoa():
+    mock_w3 = _make_standard_yearn_mock_w3(
+        yearn_overrides={
+            "apiVersion": AsyncMock(side_effect=BadFunctionCallOutput("empty output"))
+        },
+        code=HexBytes("0x"),
+    )
+
+    with pytest.raises(ContractNotFoundError, match=VAULT_ADDRESS):
+        await inspect_yearn_v3_vault(mock_w3, VAULT_ADDRESS, BLOCK_NUMBER)
+
+    mock_w3.eth.get_code.assert_awaited_once_with(
+        VAULT_ADDRESS,
+        block_identifier=BLOCK_NUMBER,
+    )
+
+
+@pytest.mark.asyncio
+async def test_inspect_yearn_v3_vault_raises_protocol_mismatch_on_non_v3_api_version():
+    mock_w3 = _make_standard_yearn_mock_w3(
+        yearn_overrides={"apiVersion": AsyncMock(return_value="0.4.6")}
+    )
+
+    with pytest.raises(ProtocolMismatchError, match="0.4.6"):
+        await inspect_yearn_v3_vault(mock_w3, VAULT_ADDRESS, BLOCK_NUMBER)
+
+
+@pytest.mark.asyncio
+async def test_inspect_yearn_v3_vault_preserves_underlying_token_contract_error():
+    mock_w3 = _make_standard_yearn_mock_w3(
+        token_overrides={
+            "symbol": AsyncMock(side_effect=ContractLogicError("execution reverted"))
+        }
+    )
+
+    with pytest.raises(ContractCallError) as exc_info:
+        await inspect_yearn_v3_vault(mock_w3, VAULT_ADDRESS, BLOCK_NUMBER)
+
+    assert exc_info.value.address == USDC_ADDRESS
+    assert exc_info.value.function_name == "symbol"
+
+
+@pytest.mark.asyncio
+async def test_inspect_yearn_v3_vault_rejects_zero_address_in_default_queue():
+    mock_w3 = _make_standard_yearn_mock_w3(
+        yearn_overrides={
+            "get_default_queue": AsyncMock(return_value=[STRATEGY_1, ZERO_ADDRESS])
+        }
+    )
+
+    with pytest.raises(ValidationError, match="Zero address is not allowed"):
+        await inspect_yearn_v3_vault(mock_w3, VAULT_ADDRESS, BLOCK_NUMBER)

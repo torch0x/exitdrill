@@ -1,5 +1,6 @@
 import pytest
 
+from exitdrill.exceptions import ContractCallError, ContractNotFoundError
 from exitdrill.inspector import inspect_erc4626_vault, inspect_token
 from exitdrill.models import TokenMetadata
 
@@ -42,3 +43,22 @@ async def test_inspect_erc4626_vault_yearn_usdc_historical(rpc_client):
     assert snapshot.total_supply > 0
     assert type(snapshot.total_assets) is int
     assert type(snapshot.total_supply) is int
+
+
+@pytest.mark.asyncio
+async def test_inspect_erc4626_vault_pre_deployment_block_raises_contract_not_found(
+    rpc_client,
+):
+    with pytest.raises(ContractNotFoundError, match=VAULT_ADDRESS):
+        await inspect_erc4626_vault(rpc_client, VAULT_ADDRESS, 1_000_000)
+
+
+@pytest.mark.asyncio
+async def test_inspect_erc4626_vault_on_non_vault_erc20_raises_contract_call_error(
+    rpc_client,
+):
+    with pytest.raises(ContractCallError) as exc_info:
+        await inspect_erc4626_vault(rpc_client, USDC_ADDRESS, BLOCK_NUMBER)
+
+    assert exc_info.value.address == USDC_ADDRESS
+    assert exc_info.value.block_number == BLOCK_NUMBER

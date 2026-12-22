@@ -4,11 +4,18 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from hexbytes import HexBytes
+from web3.exceptions import BadFunctionCallOutput, ContractLogicError
 
 from exitdrill.abi.erc20 import ERC20_ABI
 from exitdrill.abi.erc4626 import ERC4626_ABI
+from exitdrill.exceptions import (
+    ContractCallError,
+    ContractNotFoundError,
+    ValidationError,
+)
 from exitdrill.inspector import inspect_erc4626_vault, inspect_token
 from exitdrill.models import BlockContext, TokenMetadata, VaultSnapshot
+from exitdrill.validation import ZERO_ADDRESS
 
 BLOCK_NUMBER = 26_177_300
 BLOCK_HASH = "0x" + "ab" * 32
@@ -397,6 +404,183 @@ async def test_inspect_erc4626_vault_propagates_wave1_error_without_running_wave
         await inspect_erc4626_vault(mock_w3, VAULT_ADDRESS, BLOCK_NUMBER)
 
     assert exc_info.value is error
+    mock_w3.eth.contract.assert_called_once_with(
+        address=VAULT_ADDRESS,
+        abi=ERC4626_ABI,
+    )
+
+
+@pytest.mark.asyncio
+async def test_inspect_token_raises_contract_not_found_on_empty_code():
+    token_calls = {
+        "name": AsyncMock(side_effect=BadFunctionCallOutput("empty output")),
+        "symbol": AsyncMock(side_effect=BadFunctionCallOutput("empty output")),
+        "decimals": AsyncMock(side_effect=BadFunctionCallOutput("empty output")),
+    }
+    mock_w3 = MagicMock()
+    mock_w3.eth.contract.return_value = _make_contract_mock(token_calls)
+    mock_w3.eth.get_code = AsyncMock(return_value=HexBytes("0x"))
+
+    with pytest.raises(ContractNotFoundError, match=USDC_ADDRESS):
+        await inspect_token(mock_w3, USDC_ADDRESS, BLOCK_NUMBER)
+
+    mock_w3.eth.get_code.assert_awaited_once_with(
+        USDC_ADDRESS,
+        block_identifier=BLOCK_NUMBER,
+    )
+
+
+@pytest.mark.asyncio
+async def test_inspect_token_raises_contract_call_error_when_code_exists():
+    token_calls = {
+        "name": AsyncMock(return_value="USD Coin"),
+        "symbol": AsyncMock(side_effect=BadFunctionCallOutput("bad ABI output")),
+        "decimals": AsyncMock(return_value=6),
+    }
+    mock_w3 = MagicMock()
+    mock_w3.eth.contract.return_value = _make_contract_mock(token_calls)
+    mock_w3.eth.get_code = AsyncMock(return_value=HexBytes("0x60806040"))
+
+    with pytest.raises(ContractCallError) as exc_info:
+        await inspect_token(mock_w3, USDC_ADDRESS, BLOCK_NUMBER)
+
+    assert exc_info.value.address == USDC_ADDRESS
+    assert exc_info.value.function_name == "symbol"
+    assert exc_info.value.block_number == BLOCK_NUMBER
+    mock_w3.eth.get_code.assert_awaited_once_with(
+        USDC_ADDRESS,
+        block_identifier=BLOCK_NUMBER,
+    )
+
+
+@pytest.mark.asyncio
+async def test_inspect_token_raises_contract_call_error_on_revert_without_get_code():
+    token_calls = {
+        "name": AsyncMock(return_value="USD Coin"),
+        "symbol": AsyncMock(side_effect=ContractLogicError("execution reverted")),
+        "decimals": AsyncMock(return_value=6),
+    }
+    mock_w3 = MagicMock()
+    mock_w3.eth.contract.return_value = _make_contract_mock(token_calls)
+    mock_w3.eth.get_code = AsyncMock()
+
+    with pytest.raises(ContractCallError) as exc_info:
+        await inspect_token(mock_w3, USDC_ADDRESS, BLOCK_NUMBER)
+
+    assert exc_info.value.function_name == "symbol"
+    mock_w3.eth.get_code.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_inspect_token_rejects_zero_address_and_invalid_decoded_fields():
+    mock_w3 = MagicMock()
+    with pytest.raises(ValidationError, match="Zero address is not allowed"):
+        await inspect_token(mock_w3, ZERO_ADDRESS, BLOCK_NUMBER)
+    mock_w3.eth.contract.assert_not_called()
+
+    bad_token_calls = {
+        "name": AsyncMock(return_value="USD Coin"),
+        "symbol": AsyncMock(return_value="USDC"),
+        "decimals": AsyncMock(return_value=256),
+    }
+    mock_w3.eth.contract.return_value = _make_contract_mock(bad_token_calls)
+    with pytest.raises(ValidationError, match="decimals must be an integer"):
+        await inspect_token(mock_w3, USDC_ADDRESS, BLOCK_NUMBER)
+
+
+@pytest.mark.asyncio
+async def test_inspect_erc4626_vault_raises_contract_not_found_on_eoa_with_single_get_code():
+    vault_calls = {
+        method: AsyncMock(side_effect=BadFunctionCallOutput("empty output"))
+        for method in (
+            "name",
+            "symbol",
+            "decimals",
+            "asset",
+            "totalAssets",
+            "totalSupply",
+        )
+    }
+    mock_w3 = MagicMock()
+    mock_w3.eth.get_block = AsyncMock(
+        return_value={
+            "number": BLOCK_NUMBER,
+            "hash": HexBytes(BLOCK_HASH),
+            "timestamp": BLOCK_TIMESTAMP,
+        }
+    )
+    mock_w3.eth.contract.return_value = _make_contract_mock(vault_calls)
+    mock_w3.eth.get_code = AsyncMock(return_value=HexBytes("0x"))
+
+    with pytest.raises(ContractNotFoundError, match=VAULT_ADDRESS):
+        await inspect_erc4626_vault(mock_w3, VAULT_ADDRESS, BLOCK_NUMBER)
+
+    mock_w3.eth.get_code.assert_awaited_once_with(
+        VAULT_ADDRESS,
+        block_identifier=BLOCK_NUMBER,
+    )
+    mock_w3.eth.contract.assert_called_once_with(
+        address=VAULT_ADDRESS,
+        abi=ERC4626_ABI,
+    )
+
+
+@pytest.mark.asyncio
+async def test_inspect_erc4626_vault_raises_contract_call_error_on_revert_without_get_code():
+    vault_calls = {
+        "name": AsyncMock(return_value="USD Coin"),
+        "symbol": AsyncMock(return_value="USDC"),
+        "decimals": AsyncMock(return_value=6),
+        "asset": AsyncMock(side_effect=ContractLogicError("execution reverted")),
+        "totalAssets": AsyncMock(side_effect=ContractLogicError("execution reverted")),
+        "totalSupply": AsyncMock(return_value=1_000_000),
+    }
+    mock_w3 = MagicMock()
+    mock_w3.eth.get_block = AsyncMock(
+        return_value={
+            "number": BLOCK_NUMBER,
+            "hash": HexBytes(BLOCK_HASH),
+            "timestamp": BLOCK_TIMESTAMP,
+        }
+    )
+    mock_w3.eth.contract.return_value = _make_contract_mock(vault_calls)
+    mock_w3.eth.get_code = AsyncMock()
+
+    with pytest.raises(ContractCallError) as exc_info:
+        await inspect_erc4626_vault(mock_w3, VAULT_ADDRESS, BLOCK_NUMBER)
+
+    assert exc_info.value.address == VAULT_ADDRESS
+    assert exc_info.value.function_name == "asset"
+    mock_w3.eth.get_code.assert_not_called()
+    mock_w3.eth.contract.assert_called_once_with(
+        address=VAULT_ADDRESS,
+        abi=ERC4626_ABI,
+    )
+
+
+@pytest.mark.asyncio
+async def test_inspect_erc4626_vault_rejects_zero_asset_address_before_wave2():
+    vault_calls = {
+        "name": AsyncMock(return_value="Broken Vault"),
+        "symbol": AsyncMock(return_value="BRK"),
+        "decimals": AsyncMock(return_value=6),
+        "asset": AsyncMock(return_value=ZERO_ADDRESS),
+        "totalAssets": AsyncMock(return_value=100),
+        "totalSupply": AsyncMock(return_value=100),
+    }
+    mock_w3 = MagicMock()
+    mock_w3.eth.get_block = AsyncMock(
+        return_value={
+            "number": BLOCK_NUMBER,
+            "hash": HexBytes(BLOCK_HASH),
+            "timestamp": BLOCK_TIMESTAMP,
+        }
+    )
+    mock_w3.eth.contract.return_value = _make_contract_mock(vault_calls)
+
+    with pytest.raises(ValidationError, match="Zero address is not allowed"):
+        await inspect_erc4626_vault(mock_w3, VAULT_ADDRESS, BLOCK_NUMBER)
+
     mock_w3.eth.contract.assert_called_once_with(
         address=VAULT_ADDRESS,
         abi=ERC4626_ABI,

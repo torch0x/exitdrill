@@ -1,6 +1,13 @@
-from web3 import AsyncHTTPProvider, AsyncWeb3
+"""Asynchronous Ethereum RPC client and historical block context retrieval."""
 
+from web3 import AsyncHTTPProvider, AsyncWeb3
+from web3.exceptions import BlockNotFound
+
+from exitdrill.exceptions import BlockNotFoundError, ValidationError
 from exitdrill.models import BlockContext
+from exitdrill.validation import validate_block_number
+
+__all__ = ["create_rpc_client", "get_block_context", "validate_block_number"]
 
 
 async def create_rpc_client(rpc_url: str) -> AsyncWeb3:
@@ -24,34 +31,31 @@ async def create_rpc_client(rpc_url: str) -> AsyncWeb3:
     return w3
 
 
-def validate_block_number(block_number: int) -> None:
-    """Validate that block_number is a non-negative integer (excluding bool)."""
-    if (
-        isinstance(block_number, bool)
-        or not isinstance(block_number, int)
-        or block_number < 0
-    ):
-        raise ValueError(
-            f"block_number must be a non-negative integer, got {block_number!r}."
-        )
-
-
 async def get_block_context(w3: AsyncWeb3, block_number: int) -> BlockContext:
     """Fetch and validate historical block metadata for the given block number."""
     validate_block_number(block_number)
 
-    block_data = await w3.eth.get_block(
-        block_identifier=block_number, full_transactions=False
-    )
+    try:
+        block_data = await w3.eth.get_block(
+            block_identifier=block_number, full_transactions=False
+        )
+    except BlockNotFound as exc:
+        raise BlockNotFoundError(f"Block {block_number} not found.") from exc
+
+    if block_data is None:
+        raise BlockNotFoundError(f"Block {block_number} not found.")
+
     returned_number = block_data.get("number")
     raw_hash = block_data.get("hash")
     block_timestamp = block_data.get("timestamp")
 
     if returned_number is None or raw_hash is None or block_timestamp is None:
-        raise ValueError(f"Incomplete block data returned for block {block_number}.")
+        raise ValidationError(
+            f"Incomplete block data returned for block {block_number}."
+        )
 
     if returned_number != block_number:
-        raise ValueError(
+        raise ValidationError(
             f"Expected block number {block_number}, got {returned_number}."
         )
 
