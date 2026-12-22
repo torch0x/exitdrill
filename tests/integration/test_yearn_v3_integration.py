@@ -48,3 +48,12 @@ async def test_inspect_yearn_v3_vault_on_non_yearn_erc4626_raises_protocol_misma
 ):
     with pytest.raises(ProtocolMismatchError, match="Yearn V3"):
         await inspect_yearn_v3_vault(rpc_client, SDAI_ADDRESS, BLOCK_NUMBER)
+
+
+@pytest.mark.asyncio
+async def test_inspect_yearn_v3_vault_is_reproducible_across_calls(rpc_client):
+    first = await inspect_yearn_v3_vault(rpc_client, VAULT_ADDRESS, BLOCK_NUMBER)
+    second = await inspect_yearn_v3_vault(rpc_client, VAULT_ADDRESS, BLOCK_NUMBER)
+
+    assert first == second
+    assert hash(first) == hash(second)

@@ -622,3 +622,56 @@ async def test_inspect_yearn_v3_vault_rejects_zero_address_in_default_queue():
 
     with pytest.raises(ValidationError, match="Zero address is not allowed"):
         await inspect_yearn_v3_vault(mock_w3, VAULT_ADDRESS, BLOCK_NUMBER)
+
+
+@pytest.mark.parametrize(
+    "bad_api_version",
+    ["", "3", "30.0.0", "2.0.0", None, 304],
+    ids=["empty", "no_dot", "v30", "v2", "none", "int"],
+)
+@pytest.mark.asyncio
+async def test_inspect_yearn_v3_vault_rejects_non_v3_api_version_edge_cases(
+    bad_api_version,
+):
+    mock_w3 = _make_standard_yearn_mock_w3(
+        yearn_overrides={"apiVersion": AsyncMock(return_value=bad_api_version)}
+    )
+
+    with pytest.raises(ProtocolMismatchError, match="apiVersion '3.x'"):
+        await inspect_yearn_v3_vault(mock_w3, VAULT_ADDRESS, BLOCK_NUMBER)
+
+
+@pytest.mark.asyncio
+async def test_inspect_yearn_v3_vault_maps_erc4626_vault_revert_to_protocol_mismatch():
+    mock_w3 = _make_standard_yearn_mock_w3(
+        erc4626_overrides={
+            "asset": AsyncMock(side_effect=ContractLogicError("execution reverted"))
+        }
+    )
+
+    with pytest.raises(ProtocolMismatchError, match="Yearn V3"):
+        await inspect_yearn_v3_vault(mock_w3, VAULT_ADDRESS, BLOCK_NUMBER)
+
+    mock_w3.eth.get_code.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "bad_field, bad_value, match",
+    [
+        ("totalIdle", -1, "total_idle must be a non-negative integer"),
+        ("totalDebt", True, "total_debt must be a non-negative integer"),
+        ("use_default_queue", 1, "use_default_queue must be a bool"),
+        ("use_default_queue", "true", "use_default_queue must be a bool"),
+    ],
+    ids=["negative_idle", "bool_debt", "int_flag", "str_flag"],
+)
+@pytest.mark.asyncio
+async def test_inspect_yearn_v3_vault_rejects_invalid_decoded_yearn_fields(
+    bad_field, bad_value, match
+):
+    mock_w3 = _make_standard_yearn_mock_w3(
+        yearn_overrides={bad_field: AsyncMock(return_value=bad_value)}
+    )
+
+    with pytest.raises(ValidationError, match=match):
+        await inspect_yearn_v3_vault(mock_w3, VAULT_ADDRESS, BLOCK_NUMBER)

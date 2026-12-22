@@ -229,3 +229,28 @@ async def test_get_block_context_raises_block_not_found_on_none():
 
     with pytest.raises(BlockNotFoundError, match="Block 999999999 not found."):
         await get_block_context(mock_w3, 999_999_999)
+
+
+@pytest.mark.asyncio
+async def test_get_block_context_handles_genesis_block_and_plain_bytes_hash():
+    raw_hash_bytes = bytes.fromhex("cd" * 32)
+    mock_w3 = MagicMock()
+    mock_w3.eth.get_block = AsyncMock(
+        return_value={
+            "number": 0,
+            "hash": raw_hash_bytes,
+            "timestamp": 0,
+        }
+    )
+
+    result = await get_block_context(mock_w3, 0)
+
+    assert result == BlockContext(
+        number=0,
+        hash="0x" + "cd" * 32,
+        timestamp=0,
+    )
+    mock_w3.eth.get_block.assert_awaited_once_with(
+        block_identifier=0,
+        full_transactions=False,
+    )
