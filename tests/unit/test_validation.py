@@ -5,6 +5,7 @@ from exitdrill.exceptions import (
     ContractCallError,
     ContractNotFoundError,
     ExitDrillError,
+    LogQueryError,
     ProtocolMismatchError,
     ValidationError,
 )
@@ -26,6 +27,17 @@ def test_exception_hierarchy_and_contract_call_error_attributes():
     assert issubclass(ContractNotFoundError, ExitDrillError)
     assert issubclass(ContractCallError, ExitDrillError)
     assert issubclass(ProtocolMismatchError, ExitDrillError)
+    assert issubclass(LogQueryError, ExitDrillError)
+
+    log_err = LogQueryError(
+        "range too large",
+        address=USDC_ADDRESS,
+        from_block=100,
+        to_block=200,
+    )
+    assert log_err.address == USDC_ADDRESS
+    assert log_err.from_block == 100
+    assert log_err.to_block == 200
 
     err = ContractCallError(
         "boom",
