@@ -6,6 +6,10 @@ https://github.com/yearn/yearn-vaults-v3/blob/v3.0.4/contracts/VaultV3.vy
 
 from exitdrill.abi.erc4626 import ERC4626_ABI
 
+# Vyper 0.3.7 enum StrategyChangeType uses bitmask values (2**0, 2**1).
+STRATEGY_CHANGE_ADDED = 1
+STRATEGY_CHANGE_REVOKED = 2
+
 YEARN_V3_VAULT_ABI = [
     *ERC4626_ABI,
     {
@@ -60,5 +64,14 @@ YEARN_V3_VAULT_ABI = [
             }
         ],
         "stateMutability": "view",
+    },
+    {
+        "type": "event",
+        "name": "StrategyChanged",
+        "anonymous": False,
+        "inputs": [
+            {"name": "strategy", "type": "address", "indexed": True},
+            {"name": "change_type", "type": "uint256", "indexed": True},
+        ],
     },
 ]

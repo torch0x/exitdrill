@@ -40,3 +40,15 @@ class YearnV3StrategySnapshot:
     total_supply: int
     params: YearnV3StrategyParams
     position: ERC4626PositionSnapshot
+
+
+@dataclass(frozen=True, slots=True)
+class YearnV3StrategyDiscovery:
+    vault_address: str
+    block_number: int
+    from_block: int
+    default_queue: tuple[str, ...]
+    active_strategies: tuple[str, ...]
+    revoked_strategies: tuple[str, ...]
+    off_queue_active_strategies: tuple[str, ...]
+    inactive_queue_strategies: tuple[str, ...]

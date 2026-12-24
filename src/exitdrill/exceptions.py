@@ -36,3 +36,20 @@ class ContractCallError(ExitDrillError):
 
 class ProtocolMismatchError(ExitDrillError):
     """Raised when a deployed contract does not conform to the expected protocol."""
+
+
+class LogQueryError(ExitDrillError):
+    """Raised when an eth_getLogs query cannot be completed for the requested block range."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        address: str,
+        from_block: int,
+        to_block: int,
+    ) -> None:
+        super().__init__(message)
+        self.address = address
+        self.from_block = from_block
+        self.to_block = to_block

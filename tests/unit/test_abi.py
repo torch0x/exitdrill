@@ -4,7 +4,11 @@ from web3 import AsyncWeb3
 
 from exitdrill.abi.erc20 import ERC20_ABI
 from exitdrill.abi.erc4626 import ERC4626_ABI
-from exitdrill.protocols.yearn_v3.abi import YEARN_V3_VAULT_ABI
+from exitdrill.protocols.yearn_v3.abi import (
+    STRATEGY_CHANGE_ADDED,
+    STRATEGY_CHANGE_REVOKED,
+    YEARN_V3_VAULT_ABI,
+)
 
 
 @pytest.mark.parametrize(
@@ -47,3 +51,15 @@ def test_abi_creates_valid_contract(abi, expected_count):
 
     functions = contract.all_functions()
     assert len(functions) == expected_count
+
+
+def test_yearn_v3_abi_includes_strategy_changed_event():
+    w3 = AsyncWeb3()
+    contract = w3.eth.contract(abi=YEARN_V3_VAULT_ABI)
+
+    event = contract.events.StrategyChanged
+    assert abi_to_signature(event.abi) == "StrategyChanged(address,uint256)"
+    assert event.abi["anonymous"] is False
+    assert [inp["indexed"] for inp in event.abi["inputs"]] == [True, True]
+    assert STRATEGY_CHANGE_ADDED == 1
+    assert STRATEGY_CHANGE_REVOKED == 2

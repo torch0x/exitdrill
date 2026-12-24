@@ -23,6 +23,7 @@ from exitdrill.models import (
 )
 from exitdrill.protocols.yearn_v3 import (
     YEARN_V3_VAULT_ABI,
+    YearnV3StrategyDiscovery,
     YearnV3StrategyParams,
     YearnV3StrategySnapshot,
     YearnV3VaultSnapshot,
@@ -1318,3 +1319,37 @@ async def test_inspect_yearn_v3_strategies_fail_fast_on_string_or_bad_address():
         )
 
     mock_w3.eth.contract.assert_not_called()
+
+
+def test_yearn_v3_strategy_discovery_immutability_slots_and_hashability():
+    discovery = YearnV3StrategyDiscovery(
+        vault_address=VAULT_ADDRESS,
+        block_number=BLOCK_NUMBER,
+        from_block=24_271_831,
+        default_queue=(STRATEGY_1,),
+        active_strategies=(STRATEGY_1, STRATEGY_2),
+        revoked_strategies=(),
+        off_queue_active_strategies=(STRATEGY_2,),
+        inactive_queue_strategies=(),
+    )
+    duplicate = YearnV3StrategyDiscovery(
+        vault_address=VAULT_ADDRESS,
+        block_number=BLOCK_NUMBER,
+        from_block=24_271_831,
+        default_queue=(STRATEGY_1,),
+        active_strategies=(STRATEGY_1, STRATEGY_2),
+        revoked_strategies=(),
+        off_queue_active_strategies=(STRATEGY_2,),
+        inactive_queue_strategies=(),
+    )
+
+    with pytest.raises(FrozenInstanceError):
+        discovery.from_block = 0
+
+    assert not hasattr(discovery, "__dict__")
+    assert discovery == duplicate
+    assert discovery is not duplicate
+    assert hash(discovery) == hash(duplicate)
+    assert isinstance(discovery.default_queue, tuple)
+    assert isinstance(discovery.active_strategies, tuple)
+    assert isinstance(discovery.off_queue_active_strategies, tuple)
