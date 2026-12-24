@@ -52,10 +52,11 @@ async def test_discover_yearn_v3_strategies_narrow_window_with_extra_candidates(
 
 @pytest.mark.asyncio
 async def test_discover_yearn_v3_strategies_full_history_reconciles_total_debt(
+    rpc_client,
     logs_rpc_client,
 ):
     vault_snapshot = await inspect_yearn_v3_vault(
-        logs_rpc_client, VAULT_ADDRESS, BLOCK_NUMBER
+        rpc_client, VAULT_ADDRESS, BLOCK_NUMBER
     )
     discovery = await discover_yearn_v3_strategies(
         logs_rpc_client,
@@ -73,7 +74,7 @@ async def test_discover_yearn_v3_strategies_full_history_reconciles_total_debt(
     assert discovery.inactive_queue_strategies == ()
 
     active_snapshots = await inspect_yearn_v3_strategies(
-        logs_rpc_client,
+        rpc_client,
         VAULT_ADDRESS,
         discovery.active_strategies,
         BLOCK_NUMBER,
