@@ -31,7 +31,9 @@ def _make_log(block_number: int, tx_index: int, log_index: int) -> dict:
     }
 
 
-def _make_client_response_error(status: int) -> ClientResponseError:
+def _make_client_response_error(
+    status: int, *, headers: dict[str, str] | None = None
+) -> ClientResponseError:
     request_info = RequestInfo(
         url=URL("https://rpc.example.invalid/v2/secret-key"),
         method="POST",
@@ -43,6 +45,7 @@ def _make_client_response_error(status: int) -> ClientResponseError:
         history=(),
         status=status,
         message="Bad Request" if status == 400 else "Too Many Requests",
+        headers=CIMultiDictProxy(CIMultiDict(headers or {})),
     )
 
 
@@ -262,6 +265,42 @@ async def test_fetch_logs_chunked_adaptive_split_with_max_concurrency_one():
 
 
 @pytest.mark.asyncio
+async def test_fetch_logs_chunked_adaptive_split_on_exceeds_limit_error():
+    observed_ranges: list[tuple[int, int]] = []
+
+    async def _get_logs(params: dict) -> list[dict]:
+        lo = params["fromBlock"]
+        hi = params["toBlock"]
+        observed_ranges.append((lo, hi))
+        if hi - lo + 1 > 10_000:
+            raise Web3RPCError(
+                "{'code': -32602, 'message': 'range 49999 exceeds limit of 10000'}",
+                rpc_response={
+                    "error": {
+                        "code": -32602,
+                        "message": "range 49999 exceeds limit of 10000",
+                    }
+                },
+            )
+        return [_make_log(lo, 0, 0)]
+
+    mock_w3 = MagicMock()
+    mock_w3.eth.get_logs = AsyncMock(side_effect=_get_logs)
+
+    logs = await fetch_logs_chunked(
+        mock_w3,
+        address=VAULT_ADDRESS,
+        from_block=1,
+        to_block=20_000,
+        chunk_size=20_000,
+        min_chunk_size=1_000,
+    )
+
+    assert observed_ranges == [(1, 20_000), (1, 10_000), (10_001, 20_000)]
+    assert [log["blockNumber"] for log in logs] == [1, 10_001]
+
+
+@pytest.mark.asyncio
 async def test_fetch_logs_chunked_raises_log_query_error_at_min_chunk_size():
     async def _always_too_big(params: dict) -> list[dict]:
         raise Web3RPCError(
@@ -354,7 +393,7 @@ async def test_fetch_logs_chunked_maps_http_400_to_log_query_error_without_leaki
     assert "secret-key" not in str(exc_info.value)
     assert mock_w3.eth.get_logs.await_count == 1
 
-    # HTTP 429 must propagate directly without being wrapped or split.
+    # HTTP 429 must propagate directly without being wrapped or split when retries are exhausted.
     err_429 = _make_client_response_error(429)
     mock_w3.eth.get_logs = AsyncMock(side_effect=err_429)
     with pytest.raises(ClientResponseError) as exc_429:
@@ -363,9 +402,51 @@ async def test_fetch_logs_chunked_maps_http_400_to_log_query_error_without_leaki
             address=VAULT_ADDRESS,
             from_block=100,
             to_block=1_000,
+            max_retries=2,
+            retry_base_delay=0.0,
         )
     assert exc_429.value is err_429
-    assert mock_w3.eth.get_logs.await_count == 1
+    assert mock_w3.eth.get_logs.await_count == 3
+
+
+@pytest.mark.asyncio
+async def test_fetch_logs_chunked_retries_http_429_with_backoff_and_recovers(
+    monkeypatch,
+):
+    recorded_delays: list[float] = []
+
+    async def _fake_sleep(delay: float) -> None:
+        recorded_delays.append(delay)
+
+    monkeypatch.setattr("exitdrill.logs.asyncio.sleep", _fake_sleep)
+
+    attempts = 0
+
+    async def _flaky_get_logs(params: dict) -> list[dict]:
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise _make_client_response_error(429)
+        if attempts == 2:
+            raise _make_client_response_error(429, headers={"Retry-After": "1.5"})
+        return [_make_log(150, 0, 0)]
+
+    mock_w3 = MagicMock()
+    mock_w3.eth.get_logs = AsyncMock(side_effect=_flaky_get_logs)
+
+    logs = await fetch_logs_chunked(
+        mock_w3,
+        address=VAULT_ADDRESS,
+        from_block=100,
+        to_block=1_000,
+        max_retries=3,
+        retry_base_delay=0.5,
+    )
+
+    assert [log["blockNumber"] for log in logs] == [150]
+    assert attempts == 3
+    # Attempt 1 -> 0.5 * 2**0 = 0.5; Attempt 2 -> max(0.5 * 2**1, Retry-After 1.5) = 1.5.
+    assert recorded_delays == [0.5, 1.5]
 
 
 @pytest.mark.asyncio
@@ -432,6 +513,42 @@ async def test_fetch_logs_chunked_respects_max_concurrency():
             "to_block": 10,
             "max_concurrency": False,
         },
+        {
+            "address": VAULT_ADDRESS,
+            "from_block": 0,
+            "to_block": 10,
+            "max_retries": -1,
+        },
+        {
+            "address": VAULT_ADDRESS,
+            "from_block": 0,
+            "to_block": 10,
+            "max_retries": True,
+        },
+        {
+            "address": VAULT_ADDRESS,
+            "from_block": 0,
+            "to_block": 10,
+            "retry_base_delay": -0.1,
+        },
+        {
+            "address": VAULT_ADDRESS,
+            "from_block": 0,
+            "to_block": 10,
+            "retry_base_delay": True,
+        },
+        {
+            "address": VAULT_ADDRESS,
+            "from_block": 0,
+            "to_block": 10,
+            "retry_base_delay": float("nan"),
+        },
+        {
+            "address": VAULT_ADDRESS,
+            "from_block": 0,
+            "to_block": 10,
+            "retry_base_delay": float("inf"),
+        },
     ],
     ids=[
         "zero_addr",
@@ -443,6 +560,12 @@ async def test_fetch_logs_chunked_respects_max_concurrency():
         "zero_min_chunk",
         "zero_concurrency",
         "bool_concurrency",
+        "neg_retries",
+        "bool_retries",
+        "neg_delay",
+        "bool_delay",
+        "nan_delay",
+        "inf_delay",
     ],
 )
 @pytest.mark.asyncio

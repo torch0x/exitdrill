@@ -63,8 +63,9 @@ async def test_discover_yearn_v3_strategies_full_history_reconciles_total_debt(
         VAULT_ADDRESS,
         BLOCK_NUMBER,
         from_block=DEPLOY_BLOCK,
-        chunk_size=50_000,
-        max_concurrency=4,
+        chunk_size=10_000,
+        min_chunk_size=1_000,
+        max_concurrency=2,
     )
 
     assert len(discovery.default_queue) == 6

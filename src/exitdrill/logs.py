@@ -1,6 +1,7 @@
 """Protocol-independent contract deployment lookup and chunked historical log fetching."""
 
 import asyncio
+import math
 from collections.abc import Sequence
 from typing import Any
 
@@ -34,6 +35,8 @@ _RANGE_OR_SIZE_MARKERS = (
     "max range",
     "exceeds max",
     "exceed maximum",
+    "exceeds limit",
+    "exceed limit",
     "range is too large",
     "more than 10000",
 )
@@ -45,6 +48,34 @@ def _validate_positive_int(value: int, *, field_name: str) -> int:
             f"{field_name} must be a positive integer, got {value!r}."
         )
     return value
+
+
+def _validate_non_negative_delay(value: float, *, field_name: str) -> float:
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, (int, float))
+        or not math.isfinite(value)
+        or value < 0
+    ):
+        raise ValidationError(
+            f"{field_name} must be a finite non-negative number, got {value!r}."
+        )
+    return float(value)
+
+
+def _parse_retry_after(exc: ClientResponseError) -> float | None:
+    if not exc.headers:
+        return None
+    raw = exc.headers.get("Retry-After")
+    if raw is None:
+        return None
+    try:
+        parsed = float(raw)
+    except ValueError:
+        return None
+    if math.isfinite(parsed) and parsed >= 0:
+        return parsed
+    return None
 
 
 def _is_range_or_size_rpc_error(exc: Web3RPCError) -> bool:
@@ -140,6 +171,8 @@ async def fetch_logs_chunked(
     chunk_size: int | None = None,
     min_chunk_size: int = 1,
     max_concurrency: int | None = None,
+    max_retries: int = 3,
+    retry_base_delay: float = 0.5,
 ) -> tuple[LogReceipt, ...]:
     """Fetch eth_getLogs over inclusive [from_block, to_block] with chunking and adaptive split."""
     checksum_address = validate_address(address)
@@ -156,11 +189,38 @@ async def fetch_logs_chunked(
     _validate_positive_int(min_chunk_size, field_name="min_chunk_size")
     if max_concurrency is not None:
         _validate_positive_int(max_concurrency, field_name="max_concurrency")
+    if (
+        isinstance(max_retries, bool)
+        or not isinstance(max_retries, int)
+        or max_retries < 0
+    ):
+        raise ValidationError(
+            f"max_retries must be a non-negative integer, got {max_retries!r}."
+        )
+    validated_base_delay = _validate_non_negative_delay(
+        retry_base_delay, field_name="retry_base_delay"
+    )
 
     semaphore = (
         asyncio.Semaphore(max_concurrency) if max_concurrency is not None else None
     )
     topics_list = list(topics) if topics is not None else None
+
+    async def _get_logs_with_429_retry(
+        filter_params: FilterParams,
+    ) -> list[LogReceipt]:
+        for attempt in range(max_retries + 1):
+            try:
+                return list(await w3.eth.get_logs(filter_params))
+            except ClientResponseError as exc:
+                if exc.status != 429 or attempt >= max_retries:
+                    raise
+                delay = validated_base_delay * (2**attempt)
+                retry_after = _parse_retry_after(exc)
+                if retry_after is not None:
+                    delay = max(delay, retry_after)
+                await asyncio.sleep(delay)
+        raise AssertionError("unreachable")  # pragma: no cover
 
     async def _get_logs_once(lo: int, hi: int) -> list[LogReceipt]:
         filter_params: FilterParams = {
@@ -172,9 +232,10 @@ async def fetch_logs_chunked(
             filter_params["topics"] = topics_list
 
         if semaphore is None:
-            return list(await w3.eth.get_logs(filter_params))
+            return await _get_logs_with_429_retry(filter_params)
         async with semaphore:
-            return list(await w3.eth.get_logs(filter_params))
+            # Hold the concurrency slot during 429 backoff to avoid hammering the RPC.
+            return await _get_logs_with_429_retry(filter_params)
 
     async def _fetch_range(lo: int, hi: int) -> list[LogReceipt]:
         try:
