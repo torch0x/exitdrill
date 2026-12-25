@@ -23,7 +23,10 @@ from exitdrill.models import (
 )
 from exitdrill.protocols.yearn_v3 import (
     YEARN_V3_VAULT_ABI,
+    LiquidityRiskFlag,
+    YearnV3LiquidityReport,
     YearnV3StrategyDiscovery,
+    YearnV3StrategyLiquidity,
     YearnV3StrategyParams,
     YearnV3StrategySnapshot,
     YearnV3VaultSnapshot,
@@ -1353,3 +1356,91 @@ def test_yearn_v3_strategy_discovery_immutability_slots_and_hashability():
     assert isinstance(discovery.default_queue, tuple)
     assert isinstance(discovery.active_strategies, tuple)
     assert isinstance(discovery.off_queue_active_strategies, tuple)
+
+
+def test_yearn_v3_liquidity_models_immutability_slots_hashability_and_reconciled():
+    vault_snapshot = _make_sample_snapshot()
+    strategy_snapshot = YearnV3StrategySnapshot(
+        address=STRATEGY_1,
+        vault_address=VAULT_ADDRESS,
+        block_number=BLOCK_NUMBER,
+        name="Aave V3 USDC Lender",
+        symbol="ysUSDC-Aave",
+        decimals=6,
+        asset_address=USDC_ADDRESS,
+        total_assets=1_000_000_000_000,
+        total_supply=950_000_000_000,
+        params=YearnV3StrategyParams(
+            activation=1_700_000_000,
+            last_report=1_700_010_000,
+            current_debt=731_048_220_403,
+            max_debt=2**256 - 1,
+        ),
+        position=ERC4626PositionSnapshot(
+            vault_address=STRATEGY_1,
+            owner=VAULT_ADDRESS,
+            block_number=BLOCK_NUMBER,
+            shares=700_000_000_000,
+            assets_value=731_500_000_000,
+            max_withdraw=731_500_000_000,
+            max_redeem=700_000_000_000,
+        ),
+    )
+    strat_liq = YearnV3StrategyLiquidity(
+        strategy=strategy_snapshot,
+        in_default_queue=True,
+        queue_index=0,
+        estimated_withdrawable=731_048_220_403,
+        locked_debt=0,
+        unrealized_pnl=451_779_597,
+        withdrawable_debt_ratio_bps=10_000,
+        debt_limit_utilization_bps=0,
+        vault_share_of_strategy_bps=7_315,
+    )
+    report = YearnV3LiquidityReport(
+        vault=vault_snapshot,
+        discovery=None,
+        strategies=(strat_liq,),
+        queue_strategies=(strat_liq,),
+        off_queue_strategies=(),
+        total_assets=vault_snapshot.vault.total_assets,
+        total_idle=0,
+        total_debt=vault_snapshot.total_debt,
+        discovered_debt=731_048_220_403,
+        unaccounted_debt=vault_snapshot.total_debt - 731_048_220_403,
+        vault_accounting_gap=0,
+        queue_debt=731_048_220_403,
+        queue_estimated_withdrawable=731_048_220_403,
+        queue_locked_debt=0,
+        off_queue_debt=0,
+        off_queue_estimated_withdrawable=0,
+        off_queue_locked_debt=0,
+        default_path_estimated_liquidity=731_048_220_403,
+        total_estimated_withdrawable=731_048_220_403,
+        total_locked_debt=0,
+        total_unrealized_pnl=451_779_597,
+        idle_ratio_bps=0,
+        default_path_coverage_bps=630,
+        total_coverage_bps=630,
+        off_queue_debt_ratio_bps=0,
+        duplicate_queue_strategies=(),
+        missing_queue_strategies=(STRATEGY_2,),
+        asset_mismatch_strategies=(),
+        inactive_strategies_with_debt=(),
+        risk_flags=(
+            LiquidityRiskFlag.ZERO_IDLE,
+            LiquidityRiskFlag.UNACCOUNTED_DEBT,
+            LiquidityRiskFlag.MISSING_QUEUE_STRATEGY,
+        ),
+    )
+
+    with pytest.raises(FrozenInstanceError):
+        strat_liq.locked_debt = 1
+    with pytest.raises(FrozenInstanceError):
+        report.total_idle = 1
+
+    assert not hasattr(strat_liq, "__dict__")
+    assert not hasattr(report, "__dict__")
+    assert hash(report) == hash(report)
+    assert report.is_debt_reconciled is False
+    assert LiquidityRiskFlag.ZERO_IDLE == "zero_idle"
