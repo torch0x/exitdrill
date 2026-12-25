@@ -79,6 +79,7 @@ async def test_analyze_yearn_v3_liquidity_default_queue_partial_mainnet(rpc_clie
         )
 
 
+@pytest.mark.slow
 @pytest.mark.asyncio
 async def test_analyze_yearn_v3_liquidity_full_discovery_reconciled_mainnet(
     rpc_client,
