@@ -1,5 +1,9 @@
 # ExitDrill
 
+[![CI](https://github.com/torch0x/exitdrill/actions/workflows/ci.yml/badge.svg)](https://github.com/torch0x/exitdrill/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+![Python 3.12+](https://img.shields.io/badge/python-3.12+-blue.svg)
+
 > **Don't just measure what a vault holds. Test what users can actually withdraw.**
 
 ExitDrill is an open-source engineering framework for reproducible liquidity stress testing and economic risk simulation of DeFi vaults on Ethereum Mainnet (initial protocol integration: **Yearn V3**).
@@ -18,6 +22,7 @@ Traditional TVL dashboards report total assets under management, not executable 
 
 ```text
 src/exitdrill/
+├── cli.py                   # Read-only CLI entrypoint (composition root: `exitdrill`)
 ├── rpc.py                   # Async Web3 client & pinned BlockContext retrieval
 ├── logs.py                  # eth_getCode deployment binary search & adaptive chunked eth_getLogs
 ├── inspector.py             # Concurrent 2-wave ERC-20, ERC-4626 vault & position inspectors
@@ -33,7 +38,7 @@ src/exitdrill/
         ├── discovery.py     # Full-history StrategyChanged discovery + on-chain activation verification
         └── analysis.py      # Pure RPC-free liquidity analyzer & static withdrawal waterfall estimator
 scripts/
-├── inspect_vault.py         # Read-only CLI liquidity & waterfall report
+├── inspect_vault.py         # Thin wrapper delegating to `exitdrill.cli:main`
 └── benchmark_inspector.py   # Sequential vs concurrent RPC latency benchmark
 ```
 
@@ -60,7 +65,7 @@ cp .env.example .env
 Fast mode (`default_queue` only, uses `ETH_RPC_URL`):
 
 ```bash
-uv run --env-file .env python scripts/inspect_vault.py \
+uv run --env-file .env exitdrill \
   --vault 0x696d02Db93291651ED510704c9b286841d506987 \
   --block 26177300
 ```
@@ -68,7 +73,7 @@ uv run --env-file .env python scripts/inspect_vault.py \
 Full discovery mode (scans `StrategyChanged` logs using `ETH_LOGS_RPC_URL` if set, reconciles 100% of vault debt):
 
 ```bash
-uv run --env-file .env python scripts/inspect_vault.py \
+uv run --env-file .env exitdrill \
   --vault 0x696d02Db93291651ED510704c9b286841d506987 \
   --block 26177300 \
   --discover \
@@ -76,6 +81,8 @@ uv run --env-file .env python scripts/inspect_vault.py \
   --chunk-size 10000 \
   --logs-concurrency 2
 ```
+
+*(You can also invoke the equivalent wrapper script via `uv run --env-file .env python scripts/inspect_vault.py ...`.)*
 
 ### Run Benchmarks, Linters & Tests
 
@@ -100,7 +107,7 @@ uv run --env-file .env python scripts/benchmark_inspector.py --runs 3
 
 ## Live Mainnet Example (`yvUSD` at Block `26,177,300`)
 
-Running `scripts/inspect_vault.py --discover` on Yearn USD yVault (`0x696d02Db93291651ED510704c9b286841d506987`) at historical block `26,177,300` discovers all **17 active** and **15 revoked** strategies, reconciles `11,601,729.696164 USDC` of strategy debt to **1 wei**, and surfaces both **24.20% off-queue debt** and **1.92M USDC of locked debt** across Katana and Pendle PT strategies:
+Running `exitdrill --discover` on Yearn USD yVault (`0x696d02Db93291651ED510704c9b286841d506987`) at historical block `26,177,300` discovers all **17 active** and **15 revoked** strategies, reconciles `11,601,729.696164 USDC` of strategy debt to **1 wei**, and surfaces both **24.20% off-queue debt** and **1.92M USDC of locked debt** across Katana and Pendle PT strategies:
 
 ```text
 === ExitDrill Yearn V3 Liquidity Report ===
@@ -192,3 +199,9 @@ Measured on Ethereum Mainnet against Yearn USD yVault (`0x696d...987`) at block 
 - [Yearn yvUSD Risk Assessment](https://github.com/yearn/risk-score/blob/master/reports/report/yearn-yvusd.md)
 - [Cecuro AI — Yearn V3 Protocol Review](https://cecuro.ai/reports/yearn-finance-protocol-review.pdf)
 - [EIP-4626: Tokenized Vaults](https://eips.ethereum.org/EIPS/eip-4626)
+
+---
+
+## License
+
+ExitDrill is licensed under the [MIT License](LICENSE).

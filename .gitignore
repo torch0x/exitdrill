@@ -17,6 +17,12 @@ wheels/
 # Development tool caches
 .pytest_cache/
 .ruff_cache/
+.coverage
+htmlcov/
+
+# Editors and IDEs
+.vscode/
+.idea/
 
 # macOS
 .DS_Store
