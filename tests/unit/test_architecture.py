@@ -7,19 +7,21 @@ from typing import Any, get_args, get_origin, get_type_hints
 
 import pytest
 
+import exitdrill
 import exitdrill.models as core_models
 import exitdrill.protocols.yearn_v3.models as yearn_v3_models
 from exitdrill.protocols import yearn_v3
 
 SRC_ROOT = Path(__file__).resolve().parents[2] / "src" / "exitdrill"
 PROTOCOLS_DIR = SRC_ROOT / "protocols"
+COMPOSITION_ROOT_FILES = frozenset({SRC_ROOT / "cli.py"})
 
 
 def _iter_core_python_files() -> list[Path]:
     return sorted(
         path
         for path in SRC_ROOT.rglob("*.py")
-        if not path.is_relative_to(PROTOCOLS_DIR)
+        if not path.is_relative_to(PROTOCOLS_DIR) and path not in COMPOSITION_ROOT_FILES
     )
 
 
@@ -53,6 +55,8 @@ def _collect_dataclasses(module: Any) -> list[type]:
 
 
 def test_core_layer_has_no_imports_from_protocols():
+    for path in COMPOSITION_ROOT_FILES:
+        assert path.exists(), f"Composition root allowlist entry missing: {path}."
     core_files = _iter_core_python_files()
     assert core_files, "Expected core Python modules under src/exitdrill/."
 
@@ -122,8 +126,8 @@ def test_all_snapshot_and_report_dataclasses_are_frozen_slotted_and_float_free(m
 
 @pytest.mark.parametrize(
     "package",
-    [core_models, yearn_v3],
-    ids=["exitdrill.models", "exitdrill.protocols.yearn_v3"],
+    [exitdrill, core_models, yearn_v3],
+    ids=["exitdrill", "exitdrill.models", "exitdrill.protocols.yearn_v3"],
 )
 def test_public_packages_have_consistent_all_exports(package):
     exported = getattr(package, "__all__", None)

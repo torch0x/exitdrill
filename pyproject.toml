@@ -3,16 +3,41 @@ name = "exitdrill"
 version = "0.1.0"
 description = "Reproducible liquidity stress testing and economic risk simulation for DeFi protocols."
 readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
 authors = [
     { name = "torch0x", email = "torch0x.dev@gmail.com" }
 ]
 requires-python = ">=3.12"
+keywords = [
+    "defi",
+    "ethereum",
+    "erc4626",
+    "yearn",
+    "liquidity",
+    "risk",
+    "web3",
+]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Financial and Insurance Industry",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Software Development :: Libraries :: Python Modules",
+    "Typing :: Typed",
+]
 dependencies = [
     "web3>=8.0.0",
 ]
 
+[project.urls]
+Homepage = "https://github.com/torch0x/exitdrill"
+Repository = "https://github.com/torch0x/exitdrill"
+Issues = "https://github.com/torch0x/exitdrill/issues"
+
 [project.scripts]
-exitdrill = "exitdrill:main"
+exitdrill = "exitdrill.cli:main"
 
 [build-system]
 requires = ["uv_build>=0.13.7,<0.14.0"]
