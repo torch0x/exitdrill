@@ -50,6 +50,7 @@ async def test_discover_yearn_v3_strategies_narrow_window_with_extra_candidates(
     assert USDC_ADDRESS not in discovery.revoked_strategies
 
 
+@pytest.mark.slow
 @pytest.mark.asyncio
 async def test_discover_yearn_v3_strategies_full_history_reconciles_total_debt(
     rpc_client,

@@ -30,3 +30,6 @@ dev = [
 testpaths = ["tests"]
 asyncio_mode = "strict"
 asyncio_default_fixture_loop_scope = "function"
+markers = [
+    "slow: long-running mainnet integration tests (e.g. full-history log scans)",
+]
