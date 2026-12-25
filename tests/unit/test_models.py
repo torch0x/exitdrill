@@ -3,10 +3,14 @@ from dataclasses import FrozenInstanceError
 import pytest
 
 from exitdrill.models import (
+    BPS_SCALE,
     BlockContext,
     ERC4626PositionSnapshot,
     TokenMetadata,
     VaultSnapshot,
+    WithdrawalSourceEstimate,
+    WithdrawalWaterfallEstimate,
+    to_bps,
 )
 
 
@@ -112,3 +116,54 @@ def test_erc4626_position_snapshot_immutability_slots_and_hashability():
     assert position == duplicate
     assert position is not duplicate
     assert hash(position) == hash(duplicate)
+
+
+def test_to_bps_conservative_floor_and_edge_cases():
+    assert BPS_SCALE == 10_000
+    assert to_bps(0, 1_000) == 0
+    assert to_bps(500, 1_000) == 5_000
+    assert to_bps(1_000, 1_000) == 10_000
+    # Conservative floor rounding: 1/3 = 33.3333...% -> 3_333 bps, not 3_334.
+    assert to_bps(1, 3) == 3_333
+    assert to_bps(2, 3) == 6_666
+    # Over-100% ratios and uint256 denominators work without overflow.
+    assert to_bps(120, 100) == 12_000
+    assert to_bps(731_048_220_403, 2**256 - 1) == 0
+    # Zero denominator returns None.
+    assert to_bps(0, 0) is None
+    assert to_bps(100, 0) is None
+
+
+def test_withdrawal_waterfall_models_immutability_slots_and_hashability():
+    step = WithdrawalSourceEstimate(
+        address="0xStrategy1",
+        name="Strategy One",
+        estimated_amount=700_000,
+        remaining_after=300_000,
+    )
+    estimate = WithdrawalWaterfallEstimate(
+        requested_assets=1_000_000,
+        from_idle=0,
+        strategy_steps=(step,),
+        total_estimated_fulfilled=700_000,
+        estimated_shortfall=300_000,
+        is_fully_covered=False,
+    )
+    duplicate = WithdrawalWaterfallEstimate(
+        requested_assets=1_000_000,
+        from_idle=0,
+        strategy_steps=(step,),
+        total_estimated_fulfilled=700_000,
+        estimated_shortfall=300_000,
+        is_fully_covered=False,
+    )
+
+    with pytest.raises(FrozenInstanceError):
+        step.estimated_amount = 0
+    with pytest.raises(FrozenInstanceError):
+        estimate.is_fully_covered = True
+
+    assert not hasattr(step, "__dict__")
+    assert not hasattr(estimate, "__dict__")
+    assert estimate == duplicate
+    assert hash(estimate) == hash(duplicate)
