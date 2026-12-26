@@ -34,7 +34,10 @@ class _AnvilEarlyExitError(Exception):
 
 
 def _is_executable_file(path: Path) -> bool:
-    return path.is_file() and os.access(path, os.X_OK)
+    try:
+        return path.is_file() and os.access(path, os.X_OK)
+    except OSError:
+        return False
 
 
 def resolve_anvil_binary(anvil_path: str | None = None) -> str:
