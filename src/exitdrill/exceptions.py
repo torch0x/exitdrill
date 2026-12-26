@@ -53,3 +53,7 @@ class LogQueryError(ExitDrillError):
         self.address = address
         self.from_block = from_block
         self.to_block = to_block
+
+
+class ForkError(ExitDrillError):
+    """Raised when managing or interacting with a local EVM fork fails."""

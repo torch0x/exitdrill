@@ -1,6 +1,7 @@
 """Protocol-independent data models."""
 
 from exitdrill.models.block import BlockContext
+from exitdrill.models.fork import ForkConfig, ForkContext
 from exitdrill.models.liquidity import (
     BPS_SCALE,
     WithdrawalSourceEstimate,
@@ -15,6 +16,8 @@ __all__ = [
     "BPS_SCALE",
     "BlockContext",
     "ERC4626PositionSnapshot",
+    "ForkConfig",
+    "ForkContext",
     "TokenMetadata",
     "VaultSnapshot",
     "WithdrawalSourceEstimate",
